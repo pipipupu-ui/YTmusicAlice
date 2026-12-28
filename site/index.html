@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
+    <title>Умная Колонка — YouTube Music Multiroom</title>
+    <link href="/app.css" rel="stylesheet">
+    <style>
+        html, body {
+            font-family: 'Inter', sans-serif;
+            background-color: #030303;
+            color: #ffffff;
+            overflow-x: hidden;
+            width: 100%;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* Кастомный скроллбар в стиле YouTube Music */
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #333333;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #555555;
+        }
+        
+        /* Анимация эквалайзера */
+        @keyframes eq {
+            0%, 100% { height: 4px; }
+            50% { height: 16px; }
+        }
+        .eq-bar {
+            width: 3px;
+            background-color: #FF0000;
+            border-radius: 2px;
+            animation: eq 0.8s ease-in-out infinite;
+        }
+        .eq-bar:nth-child(2) { animation-delay: 0.2s; }
+        .eq-bar:nth-child(3) { animation-delay: 0.4s; }
+        .paused .eq-bar {
+            animation-play-state: paused;
+            height: 4px !important;
+        }
+
+        /* Стеклянный эффект */
+        .glass-panel {
+            background: rgba(24, 24, 24, 0.78);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .mini-player-bar {
+            background: rgba(18, 18, 18, 0.94);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
+
+        /* Адаптация ползунка громкости для сенсорных экранов */
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #FF0000;
+            cursor: pointer;
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+        @media (min-width: 1024px) and (max-height: 780px) {
+            body.lg\:h-screen { height: auto; overflow-y: auto; }
+            #queue-list { max-height: 260px; }
+        }
+    </style>
+</head>
+<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col justify-between selection:bg-red-600 selection:text-white pb-24 lg:pb-0">
+
+    <!-- Уведомление (Toast) -->
+    <div id="toast-container" class="fixed top-20 left-4 right-4 sm:left-auto sm:right-5 z-50 flex flex-col items-center sm:items-end gap-2 pointer-events-none"></div>
+
+    <!-- Верхняя панель: Статус колонки и Поиск -->
+    <header class="sticky top-0 z-40 glass-panel border-b border-white/10 px-3.5 py-2.5 sm:px-6 lg:px-8 shrink-0">
+        <div class="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-2.5 sm:gap-4">
+            
+            <!-- Логотип и IP текущей колонки -->
+            <div class="flex items-center justify-between w-full md:w-auto gap-3 min-w-0">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-red-600 flex items-center justify-center shadow-lg shadow-red-600/30 shrink-0">
+                        <svg class="w-4 h-4 text-white fill-current ml-0.5" viewBox="0 0 24 24">
+                            <path d="M8 5v14l11-7z"/>
+                        </svg>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                            <h1 class="font-bold text-sm sm:text-base tracking-tight leading-tight truncate max-w-[160px] xs:max-w-[200px] sm:max-w-none" id="device-name">Яндекс Станция</h1>
+                            <span id="device-ip-badge" class="text-[10px] sm:text-[11px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">—</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 mt-0.5 sm:mt-1">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"></span>
+                            <span class="text-[11px] sm:text-xs text-zinc-400 truncate" id="device-role-status">YouTube Music • Хост</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Кнопка консоли команд (Мобильные и планшеты до md) -->
+                <button onclick="toggleCommandModal()" class="md:hidden p-2.5 rounded-full bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 transition shrink-0 cursor-pointer" title="Лог команд колонки" aria-label="Лог команд колонки">
+                    <svg class="w-5 h-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                </button>
+            </div>
+
+            <!-- Строка поиска треков (реагирует только на Enter или кнопку Найти) -->
+            <div class="relative w-full md:max-w-md lg:max-w-lg flex items-center">
+                <div class="relative w-full">
+                    <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-zinc-400 pointer-events-none">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                    </span>
+                    <input 
+                        type="text" 
+                        id="search-input" 
+                        placeholder="Поиск в YouTube Music..." 
+                        class="w-full bg-zinc-900/90 border border-zinc-700/80 text-sm rounded-full pl-9 sm:pl-10 pr-24 py-2 sm:py-2.5 text-white placeholder-zinc-400 focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition"
+                        onkeydown="if(event.key === 'Enter') executeSearch()"
+                    >
+                    <button 
+                        id="clear-search-btn"
+                        onclick="exitSearchMode(true)" 
+                        class="hidden absolute right-16 sm:right-20 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-1.5 cursor-pointer"
+                        title="Очистить поиск"
+                        aria-label="Очистить поиск"
+                    >
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                    <button 
+                        onclick="executeSearch()" 
+                        class="absolute right-1.5 top-1/2 -translate-y-1/2 bg-red-600 hover:bg-red-500 active:scale-95 text-white text-xs font-medium px-3 sm:px-3.5 py-1.5 rounded-full transition cursor-pointer"
+                    >
+                        Найти
+                    </button>
+                </div>
+            </div>
+
+            <!-- Кнопка консоли команд (Десктоп от md и выше) -->
+            <button onclick="toggleCommandModal()" class="hidden md:flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-800/80 hover:bg-zinc-700 text-xs font-medium text-zinc-300 border border-zinc-700/50 transition cursor-pointer shrink-0">
+                <svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                <span>Лог API</span>
+            </button>
+
+        </div>
+    </header>
+
+    <!-- ЭКРАН ПОИСКА (Появляется после нажатия Enter или кнопки Найти, а плеер сворачивается вниз) -->
+    <section id="search-results-view" class="hidden flex-grow max-w-7xl w-full mx-auto px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8 lg:overflow-y-auto lg:pb-24">
+        <div class="glass-panel rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5 sm:mb-6 pb-4 border-b border-white/10">
+                <div class="min-w-0">
+                    <h2 class="text-lg sm:text-xl font-bold text-white flex flex-wrap items-center gap-1.5 sm:gap-2">
+                        <span>Результаты поиска:</span>
+                        <span id="search-query-label" class="text-red-500 break-all"></span>
+                    </h2>
+                    <p class="text-xs text-zinc-400 mt-1">Нажмите на любой трек, чтобы сразу запустить его воспроизведение на колонке</p>
+                </div>
+                <button onclick="exitSearchMode(true)" class="self-start sm:self-auto px-4 py-2 rounded-full bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-white transition cursor-pointer flex items-center gap-1.5 shrink-0">
+                    <span>Вернуться к плееру</span>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+
+            <!-- Карточка прямой команды поиска на колонку -->
+            <div onclick="triggerDirectVoiceSearch()" class="mb-5 sm:mb-6 p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-red-600/20 to-zinc-900 border border-red-500/30 hover:border-red-500 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer transition group">
+                <div class="flex items-center gap-3 sm:gap-3.5 min-w-0">
+                    <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-red-600 flex items-center justify-center text-white shadow-lg shrink-0">
+                        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path></svg>
+                    </div>
+                    <div class="min-w-0">
+                        <p class="text-xs sm:text-sm font-bold text-white group-hover:text-red-300 transition break-words">Отправить команду поиска на колонку: «<span id="voice-cmd-preview"></span>»</p>
+                        <p class="text-[11px] sm:text-xs text-zinc-400 mt-0.5">Колонка выполнит поиск через встроенный модуль YouTube Music</p>
+                    </div>
+                </div>
+                <span class="text-xs font-semibold text-red-400 group-hover:translate-x-1 transition shrink-0 self-end sm:self-center">Запустить →</span>
+            </div>
+
+            <!-- Адаптивная сетка найденных треков -->
+            <div id="search-results-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3">
+                <!-- Генерируется через JS -->
+            </div>
+        </div>
+    </section>
+
+    <!-- ОСНОВНОЙ ЭКРАН (Выровненные по высоте левая и правая колонки) -->
+    <main id="main-player-view" class="flex-grow min-h-0 max-w-7xl w-full mx-auto px-3.5 py-4 sm:px-6 sm:py-5 lg:px-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
+        
+        <!-- Левая колонка: Сейчас играет (Now Playing) -->
+        <section class="lg:col-span-5 glass-panel rounded-2xl sm:rounded-3xl p-5 sm:p-6 flex flex-col items-center justify-between text-center shadow-2xl relative overflow-hidden">
+            <div class="absolute -top-24 -left-24 w-64 h-64 bg-red-600/20 rounded-full blur-3xl pointer-events-none"></div>
+            
+            <div class="w-full flex justify-between items-center gap-2 mb-3">
+                <span class="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-2 shrink-0">
+                    <span id="playing-eq" class="flex items-end gap-0.5 h-4">
+                        <span class="eq-bar"></span>
+                        <span class="eq-bar"></span>
+                        <span class="eq-bar"></span>
+                    </span>
+                    <span class="playback-status">Подключение…</span>
+                </span>
+                <span id="np-source-badge" class="text-[11px] sm:text-xs px-2.5 py-1 rounded-full bg-white/5 text-zinc-300 border border-white/10 truncate max-w-[160px] sm:max-w-none">YT Music (Хост)</span>
+            </div>
+
+            <!-- Адаптивная обложка альбома -->
+            <div class="relative w-44 h-44 xs:w-48 xs:h-48 sm:w-52 sm:h-52 xl:w-60 xl:h-60 my-auto rounded-2xl overflow-hidden shadow-2xl shadow-black/80 group shrink-0">
+                <img 
+                    id="np-cover"
+                    alt="Обложка трека" 
+                    class="w-full h-full object-cover transition duration-500 group-hover:scale-105"
+                >
+            </div>
+
+            <!-- Нижний блок управления левой карточки -->
+            <div class="w-full mt-4">
+                <!-- Название и исполнитель -->
+                <div class="w-full mb-3 sm:mb-4 px-1">
+                    <h2 id="np-title" class="text-lg sm:text-xl md:text-2xl font-bold text-white truncate">Выберите трек</h2>
+                    <p id="np-artist" class="text-xs sm:text-sm text-zinc-400 mt-1 truncate"></p>
+                </div>
+
+                <!-- Прогресс-бар с увеличенной областью нажатия для мобильных -->
+                <div class="w-full mb-3 sm:mb-4">
+                    <div class="py-1.5 cursor-pointer group" onclick="seekTrack(event)">
+                        <div class="w-full bg-zinc-800 h-1.5 group-hover:h-2 rounded-full overflow-hidden relative transition-all">
+                            <div id="np-progress" class="bg-red-600 h-full w-0 rounded-full transition-all duration-300"></div>
+                        </div>
+                    </div>
+                    <div class="flex justify-between text-[11px] sm:text-xs text-zinc-400 font-mono">
+                        <span id="np-current-time">0:00</span>
+                        <span id="np-duration">0:00</span>
+                    </div>
+                </div>
+
+                <!-- Элементы управления воспроизведением -->
+                <div class="flex items-center justify-center gap-5 sm:gap-6 mb-4">
+                    <button onclick="prevTrack()" class="p-2.5 sm:p-3 text-zinc-300 hover:text-white hover:bg-white/10 active:scale-95 rounded-full transition cursor-pointer" title="Предыдущий трек" aria-label="Предыдущий трек">
+                        <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                    </button>
+                    
+                    <button id="play-pause-btn" onclick="togglePlay()" class="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-white text-black hover:scale-105 active:scale-95 flex items-center justify-center shadow-lg transition cursor-pointer" title="Пауза / Воспроизведение" aria-label="Пауза или воспроизведение">
+                        <svg id="icon-pause" class="w-6 h-6 sm:w-7 sm:h-7 fill-current" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                        <svg id="icon-play" class="w-6 h-6 sm:w-7 sm:h-7 fill-current hidden ml-1" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                    </button>
+                    
+                    <button onclick="stopTrack()" class="p-2.5 rounded-full text-zinc-300 hover:bg-white/10" title="Стоп" aria-label="Стоп">
+                        <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                    </button>
+                    <button onclick="nextTrack()" class="p-2.5 sm:p-3 text-zinc-300 hover:text-white hover:bg-white/10 active:scale-95 rounded-full transition cursor-pointer" title="Следующий трек" aria-label="Следующий трек">
+                        <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                    </button>
+                </div>
+
+                <!-- Регулятор громкости колонки -->
+                <div class="w-full flex items-center gap-3 pt-3.5 border-t border-white/10">
+                    <button onclick="toggleMute()" class="p-1 text-zinc-400 hover:text-white transition cursor-pointer shrink-0" aria-label="Выключить или включить звук">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path></svg>
+                    </button>
+                    <input 
+                        type="range" 
+                        id="volume-slider" 
+                        min="0" 
+                        max="100" 
+                        value="0" disabled 
+                        oninput="changeVolume(this.value)"
+                        aria-label="Громкость колонки"
+                        class="w-full h-1.5 bg-zinc-700 rounded-lg appearance-none cursor-pointer accent-red-600"
+                    >
+                    <span id="volume-label" class="text-xs font-mono text-zinc-400 w-9 text-right shrink-0">—</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- Правая колонка: Очередь + Мультирум-сеть, умещающиеся строго на одном уровне с левой карточкой -->
+        <div class="lg:col-span-7 flex flex-col gap-4 sm:gap-5 min-w-0 min-h-0 lg:h-full">
+            
+            <!-- Секция 1: Очередь воспроизведения (Занимает доступную высоту и прокручивается внутри) -->
+            <section class="glass-panel rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-xl flex flex-col min-h-0 flex-1">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5 shrink-0">
+                    <div class="min-w-0">
+                        <h3 class="text-base sm:text-lg font-bold text-white leading-tight">Очередь воспроизведения</h3>
+                        <p class="text-[11px] sm:text-xs text-zinc-400 mt-0.5 truncate" id="queue-subtitle"></p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span id="queue-count" class="text-xs font-medium px-2.5 py-1 rounded-full bg-zinc-800 text-zinc-300">—</span>
+                        <button onclick="clearQueue()" class="text-xs text-zinc-400 hover:text-red-400 px-2 py-1 rounded-lg hover:bg-white/5 transition cursor-pointer">
+                            Очистить
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Быстрая отправка голосовой/текстовой команды на колонку -->
+                <div class="mb-3.5 bg-zinc-900/80 border border-zinc-800 rounded-2xl p-2 flex items-center gap-2 shrink-0">
+                    <span class="text-red-500 pl-1.5 shrink-0" title="Команда колонке">
+                        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path></svg>
+                    </span>
+                    <input 
+                        type="text" 
+                        id="direct-command-input" 
+                        placeholder="Команда: «Включи Daft Punk»..." 
+                        class="w-full min-w-0 bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 focus:outline-none"
+                        onkeydown="if(event.key === 'Enter') sendCustomVoiceCommand()"
+                    >
+                    <button onclick="sendCustomVoiceCommand()" class="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-xs font-medium text-white rounded-xl transition shrink-0 cursor-pointer">
+                        Отправить
+                    </button>
+                </div>
+
+                <!-- Прокручиваемый список треков в очереди -->
+                <div id="queue-list" class="space-y-2 overflow-y-auto pr-1 min-h-0 flex-1 max-h-64 lg:max-h-none">
+                    <!-- Треки рендерятся через JS -->
+                </div>
+
+                <!-- Пустое состояние очереди -->
+                <div id="empty-queue-msg" class="hidden py-8 text-center my-auto">
+                    <p class="text-zinc-400 text-sm">Очередь пуста</p>
+                    <p class="text-zinc-500 text-xs mt-1">Введите название в поиске сверху и нажмите Enter</p>
+                </div>
+            </section>
+
+            <!-- Секция 2: Компактная плашка Мультирум-сети под очередью -->
+            <section id="multiroom-host-panel" class="glass-panel rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl shrink-0 flex flex-col">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-xl bg-red-600/15 border border-red-500/30 flex items-center justify-center text-red-500 shrink-0">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0"></path></svg>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-bold text-white truncate leading-tight">Колонки мультирума</h3>
+                            <p class="text-[11px] text-zinc-400 truncate">Выберите колонки для совместного воспроизведения</p>
+                        </div>
+                    </div>
+                    <span id="active-clients-badge" class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
+                        —
+                    </span>
+                </div>
+
+                <!-- Компактный прокручиваемый список колонок-клиентов (вмещает 2-3 строки без растягивания карточки) -->
+                <div id="connected-clients-list" class="max-h-36 sm:max-h-40 overflow-y-auto pr-1 space-y-1.5">
+                    <!-- Генерируется через JS -->
+                </div>
+            </section>
+
+            <!-- Плашка для режима КЛИЕНТ (показывается автоматически, если роль устройства = 'client') -->
+            <section id="multiroom-client-panel" class="hidden glass-panel rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-xl border-l-4 border-l-amber-500 shrink-0">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                        </div>
+                        <div class="min-w-0">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-400 block">Режим подчиненной колонки</span>
+                            <p class="text-xs sm:text-sm text-white font-medium mt-0.5 break-words">
+                                Музыка играет с хоста: <span class="text-amber-300 font-semibold" id="host-name-display">Яндекс Станция</span> 
+                                <span class="font-mono text-[11px] bg-zinc-800 px-2 py-0.5 rounded text-zinc-300 ml-1 inline-block" id="host-ip-display">—</span>
+                            </p>
+                        </div>
+                    </div>
+                    <button onclick="disconnectFromHost()" class="w-full sm:w-auto px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 border border-zinc-700 transition cursor-pointer shrink-0 text-center">
+                        Отключиться от хоста
+                    </button>
+                </div>
+            </section>
+
+        </div>
+
+    </main>
+
+    <!-- СВОРАЧИВАЕМАЯ НИЖНЯЯ ПАНЕЛЬ (Мини-плеер при поиске) -->
+    <div id="mini-player-bar" class="hidden fixed bottom-0 left-0 right-0 z-50 mini-player-bar shadow-2xl transition-transform duration-300">
+        <!-- Тонкий прогресс-бар сверху панели -->
+        <div class="w-full bg-zinc-800 h-1.5 sm:h-1 cursor-pointer" onclick="seekTrack(event)">
+            <div id="mini-progress" class="bg-red-600 h-full w-0 transition-all duration-300"></div>
+        </div>
+        
+        <div class="max-w-7xl mx-auto px-3.5 py-2 sm:px-6 sm:py-2.5 lg:px-8 flex items-center justify-between gap-2.5 sm:gap-4">
+            <!-- Информация о текущем треке (клик разворачивает обратно) -->
+            <div onclick="exitSearchMode(false)" class="flex items-center gap-2.5 sm:gap-3 min-w-0 cursor-pointer group flex-1">
+                <div class="relative w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden shrink-0">
+                    <img id="mini-cover" alt="Cover" class="w-full h-full object-cover">
+                    <div class="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
+                    </div>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2">
+                        <h4 id="mini-title" class="text-xs sm:text-sm font-bold text-white truncate group-hover:text-red-400 transition">Выберите трек</h4>
+                        <span class="hidden md:inline-block text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0 playback-status">Подключение…</span>
+                    </div>
+                    <p id="mini-artist" class="text-[11px] sm:text-xs text-zinc-400 truncate"></p>
+                </div>
+            </div>
+
+            <!-- Управление в мини-плеере -->
+            <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
+                <button onclick="prevTrack()" class="p-2 text-zinc-300 hover:text-white rounded-full transition cursor-pointer hidden sm:block" aria-label="Предыдущий трек">
+                    <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                </button>
+                <button onclick="togglePlay()" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white text-black hover:scale-105 active:scale-95 flex items-center justify-center shadow transition cursor-pointer" aria-label="Пауза или воспроизведение">
+                    <svg id="mini-icon-pause" class="w-4 h-4 sm:w-5 sm:h-5 fill-current" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+                    <svg id="mini-icon-play" class="w-4 h-4 sm:w-5 sm:h-5 fill-current hidden ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                </button>
+                <button onclick="nextTrack()" class="p-2 text-zinc-300 hover:text-white rounded-full transition cursor-pointer" aria-label="Следующий трек">
+                    <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                </button>
+                <button onclick="exitSearchMode(false)" class="p-2 sm:px-3 sm:py-1.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition cursor-pointer flex items-center gap-1" title="Развернуть плеер" aria-label="Развернуть плеер">
+                    <span class="hidden md:inline">Развернуть</span>
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Модальное окно лога команд -->
+    <div id="command-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3.5 sm:p-4">
+        <div class="bg-zinc-900 border border-zinc-700 rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl">
+            <div class="flex justify-between items-center mb-3 sm:mb-4">
+                <h4 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-red-500"></span>
+                    Лог команд
+                </h4>
+                <button onclick="toggleCommandModal()" class="p-1 text-zinc-400 hover:text-white cursor-pointer" aria-label="Закрыть окно">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <p class="text-xs text-zinc-400 mb-3">
+                Команды, отправленные с этой страницы.
+            </p>
+            <div id="command-log-box" class="bg-black rounded-xl p-3 h-48 sm:h-52 overflow-y-auto font-mono text-[11px] sm:text-xs text-emerald-400 space-y-1.5 border border-zinc-800 break-words">
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const el = id => document.getElementById(id);
+        const state = { queue: [], currentTrack: null, currentSeconds: 0, isPlaying: false };
+        const emptyCover = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="100%" height="100%" fill="#27272a"/><text x="50%" y="65%" font-size="140" text-anchor="middle" fill="#a1a1aa">♫</text></svg>');
+        let roleKey, queueKey, lastError, searchID = 0, polling = false, volumeTimer, volumePending = 0;
+
+        function escapeHTML(value) {
+            const span = document.createElement('span');
+            span.textContent = value;
+            return span.innerHTML.replaceAll('"', '&quot;');
+        }
+
+        function trackInfo(t) {
+            const seconds = (t?.duration_ms || 0) / 1000;
+            const fallback = t ? 'https://i.ytimg.com/vi/' + encodeURIComponent(t.id) + '/hqdefault.jpg' : emptyCover;
+            return { id: t?.id, title: t?.title || 'Выберите трек', artist: t?.artists || '',
+                     cover: t?.thumbnail_url || fallback, fallback, seconds, duration: formatTime(seconds) };
+        }
+
+        function cover(img, track) {
+            if (img.dataset.url === track.cover) return;
+            img.dataset.url = track.cover;
+            img.onerror = () => {
+                if (img.src !== track.fallback) img.src = track.fallback;
+                else { img.onerror = null; img.src = emptyCover; }
+            };
+            img.src = track.cover;
+        }
+
+        function logCommand(message) {
+            const box = el('command-log-box');
+            const line = document.createElement('div');
+            line.textContent = new Date().toLocaleTimeString() + '  ' + message;
+            box.appendChild(line);
+            if (box.children.length > 60) box.firstElementChild.remove();
+            box.scrollTop = box.scrollHeight;
+        }
+
+        async function api(action, args = {}) {
+            const response = await fetch('/api', {method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({action,...args}), signal:AbortSignal.timeout(action === 'status' ? 6000 : 85000)});
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Ошибка команды');
+            if (action !== 'status') logCommand(action + ' ' + JSON.stringify(args));
+            return data;
+        }
+
+        async function command(action, args) {
+            try {
+                await api(action, args);
+                await refresh();
+                return true;
+            } catch (e) {
+                logCommand(action + ' — ' + e.message);
+                showToast(e.message);
+                return false;
+            }
+        }
+
+        function showToast(message) {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = 'bg-zinc-800/95 backdrop-blur border border-zinc-700 text-white text-xs font-medium px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl shadow-xl flex items-center gap-2 transition-all duration-300 transform translate-y-2 opacity-0 max-w-full';
+            toast.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-500 shrink-0"></span><span class="truncate">${message}</span>`;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // Применение роли, заданной самой колонкой
+        function applyDeviceRole(role) {
+            state.role = role;
+            const hostPanel = document.getElementById('multiroom-host-panel');
+            const clientPanel = document.getElementById('multiroom-client-panel');
+            const deviceName = document.getElementById('device-name');
+            const deviceIp = document.getElementById('device-ip-badge');
+            const deviceRoleStatus = document.getElementById('device-role-status');
+            const npSource = document.getElementById('np-source-badge');
+
+            if (role === 'host') {
+                hostPanel.classList.remove('hidden');
+                clientPanel.classList.add('hidden');
+                deviceName.textContent = state.hostSpeaker.name;
+                deviceIp.textContent = state.hostSpeaker.ip;
+                deviceRoleStatus.textContent = 'YouTube Music • Хост';
+                npSource.textContent = 'YT Music (Хост)';
+                renderMultiroomClients();
+            } else {
+                hostPanel.classList.add('hidden');
+                clientPanel.classList.remove('hidden');
+                const clientSpk = state.localDevice;
+                deviceName.textContent = clientSpk.name;
+                deviceIp.textContent = clientSpk.ip;
+                deviceRoleStatus.textContent = `YouTube Music • Клиент (${state.hostSpeaker.ip})`;
+                document.getElementById('host-name-display').textContent = state.hostSpeaker.name;
+                document.getElementById('host-ip-display').textContent = state.hostSpeaker.ip;
+                npSource.textContent = `Поток с ${state.hostSpeaker.ip}`;
+            }
+        }
+
+        // Отрисовка компактного прокручиваемого списка подключенных колонок-клиентов
+        function renderMultiroomClients() {
+            const container = document.getElementById('connected-clients-list');
+            const badge = document.getElementById('active-clients-badge');
+            container.innerHTML = '';
+
+            const activeCount = state.clientSpeakers.filter(s => s.connected).length;
+            badge.textContent = `${activeCount} из ${state.clientSpeakers.length} в сети`;
+
+            state.clientSpeakers.forEach(spk => {
+                const row = document.createElement('div');
+                row.onclick = () => toggleClientConnection(spk.id);
+                row.className = spk.connected
+                    ? 'flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition cursor-pointer'
+                    : 'flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-zinc-900/80 border border-zinc-800/80 opacity-65 hover:opacity-100 transition cursor-pointer';
+
+                row.innerHTML = `
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="w-2 h-2 rounded-full shrink-0 ${spk.connected ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-600'}"></span>
+                        <div class="flex items-baseline gap-2 min-w-0 truncate">
+                            <span class="text-xs sm:text-sm font-semibold text-white truncate">${spk.name}</span>
+                            <span class="text-[11px] font-mono text-zinc-400 shrink-0">${spk.ip}</span>
+                        </div>
+                    </div>
+                    <span class="text-[11px] font-medium px-2 py-0.5 rounded-md shrink-0 ${spk.connected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-zinc-800 text-zinc-400'}">
+                        ${spk.connected ? (state.grouped ? 'В группе' : 'Выбрана') : 'Откл.'}
+                    </span>
+                `;
+                container.appendChild(row);
+            });
+        }
+
+        function toggleClientConnection(id) { return command('station', {id}); }
+        function disconnectFromHost() { return command('disconnect'); }
+
+        function enterSearchMode() {
+            state.isSearchActive = true;
+            document.getElementById('main-player-view').classList.add('hidden');
+            document.getElementById('search-results-view').classList.remove('hidden');
+            document.getElementById('mini-player-bar').classList.remove('hidden');
+            document.getElementById('clear-search-btn').classList.remove('hidden');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function exitSearchMode(clearInput = false) {
+            state.isSearchActive = false;
+            document.getElementById('search-results-view').classList.add('hidden');
+            document.getElementById('main-player-view').classList.remove('hidden');
+            document.getElementById('mini-player-bar').classList.add('hidden');
+            if (clearInput) {
+                document.getElementById('search-input').value = '';
+                document.getElementById('clear-search-btn').classList.add('hidden');
+                state.lastSearchQuery = '';
+            }
+        }
+
+        // Вызывается строго по нажатию на Enter или кнопку "Найти"
+        async function executeSearch() {
+            const input = document.getElementById('search-input');
+            const trimmed = input.value.trim();
+            if (!trimmed) return;
+
+            input.blur();
+            state.lastSearchQuery = trimmed;
+            enterSearchMode();
+
+            document.getElementById('search-query-label').textContent = `«${trimmed}»`;
+            document.getElementById('voice-cmd-preview').textContent = `Включи ${trimmed}`;
+
+            const grid = el('search-results-grid');
+            const serial = ++searchID;
+            grid.textContent = 'Ищу треки…';
+            let matches;
+            try {
+                const result = await api('search', {query:trimmed});
+                if (serial !== searchID) return;
+                matches = (result.tracks || []).map(trackInfo);
+                grid.textContent = matches.length ? '' : 'Треки не найдены';
+            } catch (e) {
+                if (serial === searchID) { grid.textContent = e.message; logCommand(e.message); }
+                return;
+            }
+            matches.forEach(track => {
+                const card = document.createElement('div');
+                card.className = 'flex items-center justify-between gap-2.5 p-2.5 sm:p-3 rounded-xl sm:rounded-2xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/5 hover:border-red-500/40 transition group cursor-pointer';
+                card.onclick = () => playSearchedTrack(track);
+
+                card.innerHTML = `
+                    <div class="flex items-center gap-3 min-w-0 flex-1">
+                        <div class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden shrink-0 shadow-md">
+                            <img src="${track.cover}" alt="${track.title}" class="w-full h-full object-cover">
+                            <div class="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
+                                <svg class="w-6 h-6 sm:w-7 sm:h-7 text-white fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                            </div>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <h4 class="text-xs sm:text-sm font-bold text-white truncate group-hover:text-red-400 transition">${track.title}</h4>
+                            <p class="text-[11px] sm:text-xs text-zinc-400 truncate mt-0.5">${track.artist}</p>
+                            <span class="inline-block text-[10px] font-mono text-zinc-500 mt-0.5 sm:mt-1">${track.duration} • YT Music</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center shrink-0">
+                        <button 
+                            class="px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-[11px] sm:text-xs font-medium text-zinc-200 border border-zinc-700 transition cursor-pointer"
+                            title="Добавить в очередь"
+                        >
+                            + Очередь
+                        </button>
+                    </div>
+                `;
+                cover(card.querySelector('img'), track);
+                card.querySelector('button').onclick = e => { e.stopPropagation(); addSearchedToQueue(track); };
+                grid.appendChild(card);
+            });
+        }
+
+        // Запуск трека по клику в результатах поиска
+        async function playSearchedTrack(track) {
+            if (await command('pick', {id:track.id})) exitSearchMode();
+        }
+        async function addSearchedToQueue(track) {
+            if (await command('add', {id:track.id})) showToast('Добавлено в очередь');
+        }
+        async function triggerDirectVoiceSearch() {
+            if (await command('play', {query:state.lastSearchQuery})) exitSearchMode();
+        }
+
+        function renderNowPlaying() {
+            const t = state.currentTrack;
+            document.getElementById('np-title').textContent = t.title;
+            document.getElementById('np-artist').textContent = t.artist;
+            cover(el('np-cover'), t);
+            document.getElementById('np-duration').textContent = t.duration;
+
+            // Обновляем мини-плеер внизу
+            document.getElementById('mini-title').textContent = t.title;
+            document.getElementById('mini-artist').textContent = t.artist;
+            cover(el('mini-cover'), t);
+
+            updateProgressUI();
+
+            const eq = document.getElementById('playing-eq');
+            const iconPause = document.getElementById('icon-pause');
+            const iconPlay = document.getElementById('icon-play');
+            const miniPause = document.getElementById('mini-icon-pause');
+            const miniPlay = document.getElementById('mini-icon-play');
+
+            if (state.isPlaying) {
+                eq.classList.remove('paused');
+                iconPause.classList.remove('hidden');
+                iconPlay.classList.add('hidden');
+                miniPause.classList.remove('hidden');
+                miniPlay.classList.add('hidden');
+            } else {
+                eq.classList.add('paused');
+                iconPause.classList.add('hidden');
+                iconPlay.classList.remove('hidden');
+                miniPause.classList.add('hidden');
+                miniPlay.classList.remove('hidden');
+            }
+        }
+
+        function formatTime(sec) {
+            const m = Math.floor(sec / 60);
+            const s = Math.floor(sec % 60);
+            return `${m}:${s < 10 ? '0' : ''}${s}`;
+        }
+
+        function updateProgressUI() {
+            const pct = state.currentTrack.seconds ? Math.min(100, state.currentSeconds / state.currentTrack.seconds * 100) : 0;
+            document.getElementById('np-progress').style.width = `${pct}%`;
+            document.getElementById('mini-progress').style.width = `${pct}%`;
+            document.getElementById('np-current-time').textContent = formatTime(state.currentSeconds);
+        }
+
+        function renderQueue() {
+            const list = document.getElementById('queue-list');
+            const emptyMsg = document.getElementById('empty-queue-msg');
+            const countBadge = document.getElementById('queue-count');
+
+            countBadge.textContent = `${state.queue.length} трек(ов)`;
+            list.innerHTML = '';
+
+            if (state.queue.length === 0) {
+                emptyMsg.classList.remove('hidden');
+                return;
+            }
+            emptyMsg.classList.add('hidden');
+
+            state.queue.forEach((track, index) => {
+                const item = document.createElement('div');
+                item.className = 'flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 transition group';
+                item.innerHTML = `
+                    <div class="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 cursor-pointer" onclick="playFromQueue(${index})">
+                        <span class="text-[11px] sm:text-xs font-mono text-zinc-500 w-4 text-center shrink-0">${index + 1}</span>
+                        <div class="relative w-9 h-9 sm:w-10 sm:h-10 rounded-lg overflow-hidden shrink-0">
+                            <img src="${track.cover}" alt="${track.title}" class="w-full h-full object-cover">
+                            <div class="absolute inset-0 bg-black/50 hidden group-hover:flex items-center justify-center">
+                                <svg class="w-4 h-4 text-white fill-current" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                            </div>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <h4 class="text-xs sm:text-sm font-semibold text-white truncate group-hover:text-red-400 transition">${track.title}</h4>
+                            <p class="text-[11px] text-zinc-400 truncate">${track.artist}</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <span class="text-xs font-mono text-zinc-500 hidden sm:inline mr-1">${track.duration}</span>
+                        <button onclick="moveUp(${index})" ${index === 0 ? 'disabled' : ''} class="p-1.5 text-zinc-400 hover:text-white disabled:opacity-20 transition cursor-pointer" title="Поднять выше" aria-label="Поднять трек выше">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"></path></svg>
+                        </button>
+                        <button onclick="removeFromQueue(${index})" class="p-1.5 text-zinc-400 hover:text-red-500 transition cursor-pointer" title="Удалить из очереди" aria-label="Удалить трек из очереди">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                `;
+                cover(item.querySelector('img'), track);
+                list.appendChild(item);
+            });
+        }
+
+        function togglePlay() { return command(state.isPlaying || state.buffering ? 'pause' : 'resume'); }
+        function stopTrack() { return command('stop'); }
+        function nextTrack() { return command('next'); }
+        function prevTrack() { return command('previous'); }
+        function seekTrack(e) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const duration = state.currentTrack?.seconds || 0;
+            if (!duration) return showToast('Длительность трека неизвестна');
+            const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            command('seek', {position_ms: Math.min(Math.round(duration * 1000 * fraction), duration * 1000 - 1)});
+        }
+
+        function displayVolume(n) {
+            el('volume-slider').disabled = n < 0;
+            el('volume-slider').value = Math.max(n, 0);
+            el('volume-label').textContent = n < 0 ? '—' : n + '%';
+            el('volume-slider').parentElement.querySelector('button').classList.toggle('text-red-500', n === 0);
+        }
+
+        let soundChain = Promise.resolve();
+        function changeVolume(value) {
+            clearTimeout(volumeTimer);
+            displayVolume(Number(value));
+            volumeTimer = setTimeout(() => setSound('volume', {volume:Number(value)}), 150);
+        }
+        function toggleMute() { clearTimeout(volumeTimer); setSound('mute'); }
+        function setSound(action, args) {
+            volumeTimer = null;
+            volumePending++;
+            soundChain = soundChain.then(async () => {
+                try {
+                    const data = await api(action, args);
+                    if (volumePending === 1 && !volumeTimer) displayVolume(data.volume);
+                } catch (e) { showToast(e.message); logCommand(e.message); }
+                finally { volumePending--; }
+            });
+        }
+
+        function queueCommand(action, index) { return command(action, {index,id:state.queue[index].id}); }
+        function playFromQueue(index) { return queueCommand('jump',index); }
+        function moveUp(index) { return queueCommand('up',index); }
+        function removeFromQueue(index) { return queueCommand('remove',index); }
+        function clearQueue() { return command('clear'); }
+
+        async function sendCustomVoiceCommand() {
+            const input = el('direct-command-input');
+            const query = input.value.trim();
+            if (query && await command('command', {query})) input.value = '';
+        }
+
+        function toggleCommandModal() {
+            document.getElementById('command-modal').classList.toggle('hidden');
+        }
+
+        function speaker(id) {
+            return {id, ip:id.split(':')[0], name:'Яндекс Станция'};
+        }
+
+        function updatePanel(data) {
+            const p = data.player;
+            const key = JSON.stringify([data.own, p.group_host, data.stations, data.selected]);
+            state.grouped = p.group_active;
+            if (key !== roleKey) {
+                roleKey = key;
+                state.localDevice = speaker(data.own);
+                state.hostSpeaker = speaker(p.group_host || data.own);
+                state.clientSpeakers = data.stations.filter(id => id !== data.own)
+                    .map(id => ({...speaker(id), connected: data.selected?.includes(id)}));
+                applyDeviceRole(p.group_active && p.group_host !== data.own ? 'client' : 'host');
+                el('queue-subtitle').textContent = state.role === 'client' ? 'Хост ' + state.hostSpeaker.ip :
+                    p.group_active ? 'Мультирум' : 'На этой колонке';
+            }
+            const queue = (p.queue || []).slice(p.index + 1);
+            const newKey = JSON.stringify(queue);
+            if (queueKey !== newKey) {
+                queueKey = newKey;
+                state.queue = queue.map(trackInfo);
+                renderQueue();
+            }
+            state.currentTrack = trackInfo(p.queue?.[p.index]);
+            state.currentSeconds = p.position_ms / 1000;
+            state.isPlaying = p.status === 'playing';
+            state.buffering = p.status === 'buffering';
+            const label = {playing:'Сейчас играет', paused:'На паузе', buffering:'Загрузка…', stopped:'Остановлено', error:'Ошибка'};
+            document.querySelectorAll('.playback-status').forEach(node => node.textContent = label[p.status] || p.status);
+            renderNowPlaying();
+            if (!volumeTimer && !volumePending) displayVolume(data.volume);
+            if (p.error && p.error !== lastError) { showToast(p.error); logCommand(p.error); }
+            lastError = p.error;
+        }
+
+        async function refresh() {
+            if (polling) return;
+            polling = true;
+            try { updatePanel(await api('status')); }
+            catch (e) {
+                roleKey = null;
+                el('device-role-status').textContent = 'Нет связи с колонкой';
+                if (lastError !== e.message) logCommand(e.message);
+                lastError = e.message;
+            } finally { polling = false; }
+        }
+
+        refresh();
+        setInterval(() => { if (!document.hidden) refresh(); }, 1000);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+    </script>
+</body>
+</html>
+
+
