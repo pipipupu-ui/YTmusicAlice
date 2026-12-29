@@ -205,6 +205,14 @@ func TestLocalVoiceCommands(t *testing.T) {
 	if len(s.Status().Queue) != 2 {
 		t.Fatal(s.Status())
 	}
+	run("Следующий трек")
+	waitPlaying(t, s, 1)
+	run("Предыдущий трек")
+	waitPlaying(t, s, 0)
+	run("Алиса, дальше")
+	waitPlaying(t, s, 1)
+	run("Назад")
+	waitPlaying(t, s, 0)
 	run("Выключи музыку")
 	if s.Status().Status != "stopped" {
 		t.Fatal(s.Status())
