@@ -1,0 +1,14 @@
+/.idea/
+__pycache__/
+*.pyc
+/dist/
+/native/.build/
+/backupfiles/
+/bluetoothPlayer/
+/quasar-protos-master/
+/*.yampkg
+/пример вывода музыки на колонку с ЮТ.txt
+youtube-session.json
+stations.json
+settings.json
+.env
