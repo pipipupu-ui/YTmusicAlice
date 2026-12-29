@@ -11,14 +11,34 @@ local_url=ws://127.0.0.1:8765/uni.ws
 test "$(pwd -P)" = "$dir"
 test -f "$cfg" && test ! -L "$cfg" || exit 1
 test -x ./aliceproxy
-test -x ./S98aliceproxy
-sh -n ./S98aliceproxy
-if [ -e "$hook" ] && ! cmp -s ./S98aliceproxy "$hook"; then
+if [ -f ./S98aliceproxy ]; then
+    test -x ./S98aliceproxy
+    sh -n ./S98aliceproxy
+elif [ "${1:-install}" = install ]; then
+    test -x "$hook"
+fi
+if [ -f ./S98aliceproxy ] && [ -e "$hook" ] && ! cmp -s ./S98aliceproxy "$hook"; then
     echo "Another boot script already exists at $hook" >&2
     exit 1
 fi
 
+cleanup() {
+    test -f "$backup"
+    grep -Fq "$local_url" "$cfg"
+    "$hook" status >/dev/null
+    rm -f ./aliceproxy-arm64.tar.gz ./S98aliceproxy ./backup/quasar.local
+    for lib in /system/vendor/quasar/libquasar_gstreamer.so /system/vendor/quasar/libs/libquasar_gstreamer.so; do
+        [ -f "$lib" ] || continue
+        case "$(od -An -tu1 -j4 -N1 "$lib" | tr -d ' ')" in
+            1) test -x ./ytm-alice-player-armhf && rm -f ./ytm-alice-player-arm64 ;;
+            2) test -x ./ytm-alice-player-arm64 && rm -f ./ytm-alice-player-armhf ;;
+        esac
+        break
+    done
+}
+
 case "${1:-install}" in
+    cleanup) cleanup; exit 0 ;;
     install)
         test "$(grep -c '"uniProxyUrl"' "$cfg")" = 1
         mkdir -p backup
@@ -47,9 +67,11 @@ if grep -q ' / [^ ]* ro,' /proc/mounts; then
     trap 'sync; mount -o remount,ro /' EXIT
 fi
 if [ "${1:-install}" = install ]; then
-    cp ./S98aliceproxy /etc/init.d/.aliceproxy.new
-    chmod 755 /etc/init.d/.aliceproxy.new
-    mv /etc/init.d/.aliceproxy.new "$hook"
+    if [ -f ./S98aliceproxy ]; then
+        cp ./S98aliceproxy /etc/init.d/.aliceproxy.new
+        chmod 755 /etc/init.d/.aliceproxy.new
+        mv /etc/init.d/.aliceproxy.new "$hook"
+    fi
     "$hook" start
     "$hook" status >/dev/null
 fi
@@ -60,6 +82,9 @@ cmp -s "$new" "$cfg.aliceproxy.new"
 mv "$cfg.aliceproxy.new" "$cfg"
 if [ "${1:-install}" = rollback ] && [ -f "$hook" ]; then
     mv "$hook" /etc/init.d/.aliceproxy.disabled
+fi
+if [ "${1:-install}" = install ]; then
+    cleanup
 fi
 sync
 grep '"uniProxyUrl"' "$cfg"

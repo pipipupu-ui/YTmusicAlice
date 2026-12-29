@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -40,7 +41,7 @@ const usage = `Запуск без аргументов — голосовой �
   --ytm-local                   Прокси на 127.0.0.1 и локальный плеер Станции
   --ytm-serve                   Плеер с Unix-сокетом без голосового прокси
   --control ДЕЙСТВИЕ [ЗАПРОС]    Команда работающему плееру на этой Станции
-  --group ДЕЙСТВИЕ [ЗАПРОС]      Эта Станция и соседи из allStations
+  --group ДЕЙСТВИЕ [ЗАПРОС]      Эта Станция и соседи из stations.json
   --remote IP:ПОРТ ДЕЙСТВИЕ [ЗАПРОС]   Команда плееру другой Станции по SSH`
 
 // ADB и старые терминалы могут передать байты CP866 или Windows-1251.
@@ -267,6 +268,8 @@ func (v *voiceProxy) serve() error {
 	server := &http.Server{Addr: addr, Handler: http.HandlerFunc(v.eventHandler), ReadHeaderTimeout: 10 * time.Second}
 	done := make(chan error, 1)
 	go v.local.serveSite(ctx)
+	go serveDiscovery(ctx)
+	go v.local.radioLoop(ctx)
 	go func() {
 		done <- v.local.Serve(ctx, YTMSocketPath)
 		server.Close()
@@ -499,7 +502,10 @@ func stripLeadingWords(t string, words []string) string {
 
 func parseCommand(text string) Command { return parseMusicCommand(text, false) }
 func parseMusicCommand(text string, grouped bool) Command {
-	t := normalize(text)
+	return parseWithPreference(text, grouped, false, false)
+}
+func parseWithPreference(text string, grouped, optional, required bool) Command {
+	t, _ := trimPrefixWord(normalize(text), "алиса")
 	if t == "" {
 		return Command{}
 	}
@@ -530,7 +536,7 @@ func parseMusicCommand(text string, grouped bool) Command {
 
 	// «включи ...»
 	rest, ok := trimPrefixWord(t, normalize(verbPlay))
-	if !ok {
+	if !ok || required && !yt {
 		return Command{}
 	}
 	if inList(rest, defaultMusicPhrases) || (rest == "" && yt) {
@@ -538,7 +544,7 @@ func parseMusicCommand(text string, grouped bool) Command {
 	}
 	query := stripLeadingWords(rest, fillerWords)
 	_, album := trimPrefixWord(rest, "альбом")
-	if !yt && !((all || grouped) && (query != rest || album)) {
+	if !optional && !yt && !((all || grouped) && (query != rest || album)) {
 		return Command{} // «включи свет» не должно запускать поиск.
 	}
 	return Command{Kind: CmdPlay, Query: query, AllStations: all} // пустой Query = трек по умолчанию
@@ -547,7 +553,9 @@ func parseMusicCommand(text string, grouped bool) Command {
 // handleVoiceCommand вызывается из pump и ДОЛЖНА возвращаться сразу: пока она
 // работает, кадры Яндекса не доходят до колонки. Всё долгое идёт в горутинах.
 func (v *voiceProxy) handleVoiceCommand(text, ref string) {
-	cmd := parseMusicCommand(text, v.local.inGroup())
+	grouped := v.local.inGroup()
+	required := v.local.preferences().Required
+	cmd := parseWithPreference(text, grouped, !required, required)
 	if cmd.Kind == CmdNone {
 		return
 	}
@@ -557,28 +565,38 @@ func (v *voiceProxy) handleVoiceCommand(text, ref string) {
 
 	log.Printf("Команда: %s, на всех колонках: %t", cmd.Kind, cmd.AllStations)
 
+	var speak func([]string)
 	switch cmd.Kind {
 	case CmdPlay:
-		announce := announceDefault
-		if cmd.Query != "" {
-			announce = fmt.Sprintf(announceTrackFmt, cmd.Query)
+		v.local.mu.Lock()
+		leader := v.local.group == nil || v.local.group.leader
+		v.local.mu.Unlock()
+		if cmd.AllStations && leader {
+			rt.register(ref, "pending-"+ref)
+			var once sync.Once
+			speak = func(offline []string) { once.Do(func() { sendTts(announcement(cmd, false, offline), ref) }) }
+		} else {
+			sendTts(announcement(cmd, grouped, nil), ref)
 		}
-		if cmd.AllStations {
-			announce += announceAllSuffix
-		}
-		sendTts(announce, ref) // озвучка уходит сразу, поиск трека идёт параллельно
 	case CmdResume:
 		sendTts(silentTTS, ref)
 	}
 	go func() {
-		if err := v.executeMusicCommand(cmd); err != nil && !errors.Is(err, context.Canceled) {
+		if speak != nil {
+			defer speak(nil)
+		}
+		if err := v.executeAnnounced(cmd, speak); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("Ошибка команды %s: %v", cmd.Kind, err)
 		}
 	}()
 }
 
 func (v *voiceProxy) executeMusicCommand(cmd Command) error {
+	return v.executeAnnounced(cmd, nil)
+}
+func (v *voiceProxy) executeAnnounced(cmd Command, speak func([]string)) error {
 	r := cmd.request()
+	r.announce = speak
 	if r.Action == "" {
 		return nil
 	}

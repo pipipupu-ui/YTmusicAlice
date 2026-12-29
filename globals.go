@@ -43,18 +43,6 @@ const (
 	sshCmdTimeout  = 90 * time.Second
 )
 
-// Все колонки, на которых играет музыка при «на всех колонках».
-var allStations = []string{
-	"192.168.1.110:2222",
-	"192.168.1.111:2222",
-}
-
-// Публичные ключи Dropbear. При смене прошивки сверить заново через ADB.
-var stationKeys = map[string]string{
-	"192.168.1.110:2222": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINbqLbEeCrFHExEQdeyR0fjx11h811G1wFVGdYNKNM1V",
-	"192.168.1.111:2222": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC+ERteHssz8W1EE9Vz5BCFG6pXZDZzs18pLftawNWYk",
-}
-
 // ───────────── Голосовые команды ─────────────
 // Все фразы в нижнем регистре, без знаков препинания.
 

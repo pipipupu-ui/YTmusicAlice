@@ -29,7 +29,7 @@ var panelHTTP = &http.Client{
 
 // Only the host holds the editable queue. Older stations still support play by URL.
 func hostQueue(ctx context.Context, st *YTMState) bool {
-	if !slices.Contains(allStations, st.GroupHost) {
+	if !slices.Contains(stations(), st.GroupHost) {
 		return false
 	}
 	host, _, err := net.SplitHostPort(st.GroupHost)
@@ -50,7 +50,7 @@ func hostQueue(ctx context.Context, st *YTMState) bool {
 	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&v) != nil || v.GroupHost != st.GroupHost || !v.GroupActive {
 		return false
 	}
-	st.Index, st.Queue = v.Index, v.Queue
+	st.Index, st.Queue, st.Autoplay = v.Index, v.Queue, v.Autoplay
 	return true
 }
 
@@ -74,6 +74,8 @@ func (s *YTMPlayer) serveSite(ctx context.Context) {
 }
 
 type siteCommand struct {
+	Filter     string `json:"filter"`
+	Enabled    *bool  `json:"enabled"`
 	Action     string `json:"action"`
 	Query      string `json:"query"`
 	ID         string `json:"id"`
@@ -191,6 +193,11 @@ func (p *sitePanel) command(ctx context.Context, c siteCommand, own string) (any
 	p.mu.Unlock()
 	var req YTMRequest
 	switch c.Action {
+	case "discover":
+		n, e := scanStations()
+		return map[string]int{"found": n}, e
+	case "required", "autoplay":
+		return true, s.configure(c.Action, c.Enabled)
 	case "status", "queue":
 		st.Auth = nil
 		st.LoggedIn = false
@@ -204,13 +211,22 @@ func (p *sitePanel) command(ctx context.Context, c siteCommand, own string) (any
 			}
 		}
 		vol, _ := p.sound(ctx, "status", nil)
-		return map[string]any{"player": st, "volume": vol, "own": own, "stations": allStations, "selected": selected}, nil
+		return map[string]any{"settings": s.preferences(), "player": st, "volume": vol, "own": own, "stations": stations(), "selected": selected}, nil
 	case "volume", "mute":
 		n, err := p.sound(ctx, c.Action, c.Volume)
 		return map[string]int{"volume": n}, err
 	case "search":
 		epoch := s.catalog.authEpoch.Load()
-		tracks, err := s.catalog.lookup(ctx, c.Query)
+		var tracks []Track
+		var err error
+		if c.Query == "" {
+			return nil, errNoTracks
+		}
+		if c.Filter == "artists" || c.Filter == "albums" {
+			tracks, err = s.catalog.collections(ctx, c.Query, c.Filter)
+		} else {
+			tracks, err = s.catalog.lookup(ctx, c.Query)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +242,7 @@ func (p *sitePanel) command(ctx context.Context, c siteCommand, own string) (any
 		p.mu.Unlock()
 		return map[string]any{"tracks": tracks}, nil
 	case "station":
-		if own == c.ID || !slices.Contains(allStations, c.ID) || !slices.Contains(allStations, own) {
+		if own == c.ID || !slices.Contains(stations(), c.ID) || !slices.Contains(stations(), own) {
 			return nil, errors.New("неизвестная колонка")
 		}
 		if st.GroupActive {
@@ -278,9 +294,9 @@ func (p *sitePanel) command(ctx context.Context, c siteCommand, own string) (any
 		req.Group = cmd.AllStations && !st.GroupActive && (req.Action == "play" || req.Action == "album")
 	case "play":
 		req = YTMRequest{Action: "play", Query: c.Query, Single: true}
-	case "pick", "add", "remove", "up", "clear", "jump":
+	case "pick", "add", "remove", "up", "clear", "jump", "history", "collection":
 		req = YTMRequest{Action: "playlist", Query: c.Action, Index: c.Index, Item: &Track{ID: c.ID}}
-		if c.Action == "pick" || c.Action == "add" {
+		if c.Action == "pick" || c.Action == "add" || c.Action == "collection" {
 			p.mu.Lock()
 			for i := len(p.results) - 1; i >= 0 && p.epoch == s.catalog.authEpoch.Load(); i-- {
 				if t := p.results[i]; t.ID == c.ID {
@@ -291,6 +307,12 @@ func (p *sitePanel) command(ctx context.Context, c siteCommand, own string) (any
 			p.mu.Unlock()
 			if req.Item.Title == "" {
 				return nil, errors.New("повторите поиск")
+			}
+			if c.Action == "collection" {
+				if !strings.HasPrefix(c.ID, "UC") && !strings.HasPrefix(c.ID, "MPRE") {
+					return nil, errNoTracks
+				}
+				req = YTMRequest{Action: "play", Query: "collection:" + c.ID}
 			}
 		}
 	case "next", "previous", "stop", "pause", "resume", "seek":
@@ -305,7 +327,7 @@ func (p *sitePanel) command(ctx context.Context, c siteCommand, own string) (any
 		case "next", "previous":
 			req = YTMRequest{Action: "playlist", Query: req.Action}
 		}
-		if req.Action == "play" || req.Action == "album" || req.Action == "playlist" && slices.Contains([]string{"pick", "jump", "current", "next", "previous"}, req.Query) {
+		if req.Action == "play" || req.Action == "album" || req.Action == "playlist" && slices.Contains([]string{"pick", "history", "jump", "current", "next", "previous"}, req.Query) {
 			req.Group = true
 			req.Targets = selected
 		}
@@ -355,7 +377,20 @@ func (q *siteQueue) change(r YTMRequest) (bool, error) {
 			q.index = -1
 		}
 		if r.Query == "add" {
-			q.tracks = append(q.tracks, t)
+			pos := len(q.tracks)
+			for j := q.index + 1; j < len(q.tracks); j++ {
+				if q.tracks[j].Radio {
+					pos = j
+					break
+				}
+			}
+			for j := pos; j < len(q.tracks); j++ {
+				if q.tracks[j].Radio && q.tracks[j].ID == t.ID {
+					q.tracks = slices.Delete(q.tracks, j, j+1)
+					break
+				}
+			}
+			q.tracks = slices.Insert(q.tracks, pos, t)
 			return false, nil
 		}
 		if len(q.tracks) >= 512 && q.index >= 0 {
@@ -363,12 +398,23 @@ func (q *siteQueue) change(r YTMRequest) (bool, error) {
 			q.index--
 		}
 		q.index++
+		for k := q.index; k < len(q.tracks); k++ {
+			if q.tracks[k].Radio && q.tracks[k].ID == t.ID {
+				q.tracks = slices.Delete(q.tracks, k, k+1)
+				break
+			}
+		}
 		q.tracks = slices.Insert(q.tracks, q.index, t)
 	case "clear":
 		if len(q.tracks) > 0 {
 			q.tracks = q.tracks[:q.index+1]
 		}
 		return false, nil
+	case "history":
+		if r.Index < 0 || r.Index > q.index || r.Index >= len(q.tracks) || r.Item == nil || q.tracks[r.Index].ID != r.Item.ID {
+			return false, errors.New("очередь изменилась")
+		}
+		q.index = r.Index
 	case "remove", "up", "jump":
 		if r.Item == nil || r.Index < 0 || i <= q.index || i >= len(q.tracks) || q.tracks[i].ID != r.Item.ID {
 			return false, errors.New("очередь изменилась")
@@ -439,7 +485,7 @@ func (s *YTMPlayer) playlistCommand(ctx context.Context, r YTMRequest, g *groupS
 	}
 	s.mu.Unlock()
 	id := q.tracks[q.index].ID
-	result := s.runGroup(ctx, YTMRequest{Action: "play", Query: "https://music.youtube.com/watch?v=" + id, Single: true, Group: r.Group, Targets: r.Targets, PositionMS: r.PositionMS}, g)
+	result := s.runGroup(ctx, YTMRequest{Action: "play", Query: "https://music.youtube.com/watch?v=" + id, Item: &q.tracks[q.index], Single: true, Group: r.Group, Targets: r.Targets, PositionMS: r.PositionMS}, g)
 	if result.Error != "" {
 		return result
 	}

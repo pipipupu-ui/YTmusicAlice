@@ -13,13 +13,13 @@ import (
 
 // replaceState: замена озвучки Яндекса на нашу для одного голосового запроса колонки.
 type replaceState struct {
-	reqRef    string          // id голосового запроса колонки
-	ourID     string          // id нашего TtsGenerate
-	ourStream int64           // номер потока нашей озвучки (из заголовка нашего TtsSpeak)
-	haveOur   bool            // ourStream уже известен
-	ourFrames [][]byte        // наша озвучка, ждёт момента выпуска
-	released  bool            // наша озвучка уже передана колонке
-	yaStreams map[int64]bool  // потоки собственной озвучки Яндекса, их отбрасываем
+	reqRef    string         // id голосового запроса колонки
+	ourID     string         // id нашего TtsGenerate
+	ourStream int64          // номер потока нашей озвучки (из заголовка нашего TtsSpeak)
+	haveOur   bool           // ourStream уже известен
+	ourFrames [][]byte       // наша озвучка, ждёт момента выпуска
+	released  bool           // наша озвучка уже передана колонке
+	yaStreams map[int64]bool // потоки собственной озвучки Яндекса, их отбрасываем
 }
 
 // routed: что сделать с кадром от Яндекса.
@@ -61,6 +61,12 @@ func (r *router) register(reqRef, ourID string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if old := r.byReq[reqRef]; old != nil && old.ourID == "pending-"+reqRef {
+		delete(r.byOurID, old.ourID)
+		old.ourID = ourID
+		r.byOurID[ourID] = old
+		return
+	}
 	st := &replaceState{reqRef: reqRef, ourID: ourID, yaStreams: map[int64]bool{}}
 	r.byReq[reqRef] = st
 	r.byOurID[ourID] = st

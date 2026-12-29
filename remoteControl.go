@@ -33,7 +33,7 @@ func (cmd Command) request() YTMRequest {
 		if title, album := trimPrefixWord(q, "альбом"); album {
 			return YTMRequest{Action: "album", Query: title}
 		}
-		return YTMRequest{Action: "play", Query: q, Single: true}
+		return YTMRequest{Action: "play", Query: q, Single: !strings.HasPrefix(q, "треки автора ")}
 	case CmdPause:
 		return YTMRequest{Action: "pause"}
 	case CmdResume:
@@ -232,7 +232,7 @@ type stationLink struct {
 }
 
 func openStation(ctx context.Context, addr string) (*stationLink, error) {
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(stationKeys[addr]))
+	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(stationKey(addr)))
 	if err != nil {
 		return nil, fmt.Errorf("неизвестный SSH-ключ %s", addr)
 	}
@@ -364,7 +364,7 @@ func ownStation() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, addr := range allStations {
+	for _, addr := range stations() {
 		h, _, _ := net.SplitHostPort(addr)
 		for _, raw := range ips {
 			if ip, ok := raw.(*net.IPNet); ok && ip.IP.Equal(net.ParseIP(h)) {
@@ -372,7 +372,7 @@ func ownStation() (string, error) {
 			}
 		}
 	}
-	return "", errors.New("у этой Станции нет адреса в allStations")
+	return "", errors.New("у этой Станции нет адреса в stations.json")
 }
 
 var pingRequest = YTMRequest{Action: "status", Step: "ping"}
@@ -506,7 +506,7 @@ func (s *YTMPlayer) stopSession(g *groupSession) {
 }
 
 func (s *YTMPlayer) receiveGroup(ctx context.Context, r YTMRequest) YTMResponse {
-	if r.Session == "" || stationKeys[r.Host] == "" {
+	if r.Session == "" || stationKey(r.Host) == "" {
 		return groupError(errors.New("неизвестный хост группы"))
 	}
 	s.mu.Lock()
@@ -690,7 +690,7 @@ func (s *YTMPlayer) runGroup(parent context.Context, r YTMRequest, g *groupSessi
 	}
 	candidates := r.Targets
 	if len(candidates) == 0 {
-		candidates = allStations
+		candidates = stations()
 	}
 	if g != nil {
 		candidates = g.members
@@ -702,6 +702,24 @@ func (s *YTMPlayer) runGroup(parent context.Context, r YTMRequest, g *groupSessi
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.cancelGroup = nil; s.mu.Unlock() }()
 	peers, discoveryErr := discoverStations(ctx, own, candidates)
+	if r.announce != nil {
+		var offline []string
+		for _, a := range candidates {
+			if a == own {
+				continue
+			}
+			found := false
+			for _, p := range peers {
+				if p.addr == a {
+					found = true
+				}
+			}
+			if !found {
+				offline = append(offline, a)
+			}
+		}
+		r.announce(offline)
+	}
 	defer func() {
 		for _, p := range peers {
 			p.close()
@@ -709,6 +727,10 @@ func (s *YTMPlayer) runGroup(parent context.Context, r YTMRequest, g *groupSessi
 	}()
 	if g == nil {
 		if len(peers) == 0 {
+			if r.Action == "play" || r.Action == "album" {
+				r.Group = false
+				return s.doLocal(ctx, r)
+			}
 			return groupError(errors.Join(errors.New("нет доступных соседних колонок"), discoveryErr))
 		}
 		if discoveryErr != nil {
@@ -744,11 +766,33 @@ func (s *YTMPlayer) runGroup(parent context.Context, r YTMRequest, g *groupSessi
 	prepare := r.Action == "play" || r.Action == "album" || r.Action == "next" || r.Action == "previous" || r.Action == "seek"
 	if prepare {
 		if r.Action == "play" || r.Action == "album" {
-			s.mu.Lock()
-			g.plan = nil
-			s.mu.Unlock()
+			var tracks []Track
+			if r.Item != nil {
+				tracks = []Track{*r.Item}
+			} else {
+				q := r.Query
+				if r.Action == "album" {
+					q = "альбом " + q
+				}
+				tracks, err = s.catalog.musicLookup(ctx, q)
+				if err == nil && len(tracks) == 0 {
+					err = errNoTracks
+				}
+				if err == nil && r.Single {
+					tracks = tracks[:1]
+				}
+			}
+			if err == nil {
+				r.Action = "play"
+				r.Item = &tracks[0]
+				s.mu.Lock()
+				g.plan = &siteQueue{tracks: tracks}
+				s.mu.Unlock()
+			}
 		}
-		err = prepareStations(links, r)
+		if err == nil {
+			err = prepareStations(links, r)
+		}
 		if err == nil && r.Action == "play" && r.PositionMS > 0 {
 			r.Action = "seek"
 			err = prepareStations(links, r)

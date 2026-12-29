@@ -234,8 +234,22 @@ func TestGroupCommands(t *testing.T) {
 	}
 }
 
+var allStations = []string{
+	"192.168.1.110:2222",
+	"192.168.1.111:2222",
+}
+
+// Публичные ключи Dropbear. При смене прошивки сверить заново через ADB.
+var stationKeys = map[string]string{
+	"192.168.1.110:2222": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINbqLbEeCrFHExEQdeyR0fjx11h811G1wFVGdYNKNM1V",
+	"192.168.1.111:2222": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC+ERteHssz8W1EE9Vz5BCFG6pXZDZzs18pLftawNWYk",
+}
+
 func TestGroupDispatch(t *testing.T) {
 	local, peer := testPlayer(t), testPlayer(t)
+	if err := saveConfig("stations.json", stationKeys); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	nodes := []*YTMPlayer{peer, local}

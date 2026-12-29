@@ -48,7 +48,7 @@ func NewYTMPlayer() (*YTMPlayer, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &YTMPlayer{catalog: cat, playerPath: player, relayAddr: listener.Addr().String(), state: YTMState{Status: "stopped"}}
+	s := &YTMPlayer{prefs: loadPreferences(), catalog: cat, playerPath: player, relayAddr: listener.Addr().String(), state: YTMState{Status: "stopped"}}
 	s.httpServer = &http.Server{Handler: http.HandlerFunc(s.relay), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	s.workers.Add(1)
 	go func() { defer s.workers.Done(); _ = s.httpServer.Serve(listener) }()
@@ -70,6 +70,7 @@ func (s *YTMPlayer) Close() error {
 }
 
 type YTMState struct {
+	Autoplay     bool        `json:"autoplay"`
 	GroupActive  bool        `json:"group_active"`
 	GroupHost    string      `json:"group_host,omitempty"`
 	GroupMembers []string    `json:"group_members,omitempty"`
@@ -82,6 +83,7 @@ type YTMState struct {
 	Auth         *AuthStatus `json:"auth,omitempty"`
 }
 type YTMRequest struct {
+	announce   func([]string)
 	Item       *Track       `json:"item,omitempty"`
 	Targets    []string     `json:"targets,omitempty"`
 	Group      bool         `json:"group,omitempty"`
@@ -134,6 +136,7 @@ func (p *nativePlayer) stop() {
 }
 
 type YTMPlayer struct {
+	prefs            preferences
 	groupOp          sync.Mutex
 	group            *groupSession // protected by mu
 	cancelGroup      context.CancelFunc
@@ -158,6 +161,7 @@ func (s *YTMPlayer) Status() YTMState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.state
+	v.Autoplay = s.prefs.Autoplay
 	if g := s.group; g != nil {
 		v.GroupActive = true
 		v.GroupHost = g.host
@@ -501,7 +505,7 @@ func (s *YTMPlayer) play(ctx context.Context, query string, single, hold bool) e
 	epoch := s.catalog.authEpoch.Load()
 	s.mu.Unlock()
 	// Keep the current track playing until a replacement has actually been found.
-	tracks, err := s.catalog.playLookup(ctx, query)
+	tracks, err := s.catalog.musicLookup(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -1248,7 +1252,16 @@ func (s *YTMPlayer) doLocal(ctx context.Context, r YTMRequest) YTMResponse {
 		}
 		return YTMResponse{Tracks: tracks}
 	case "play":
-		err = s.play(ctx, r.Query, r.Single, r.Step == "prepare")
+		if r.Step == "prepare" && r.Item != nil && videoID.MatchString(r.Item.ID) {
+			s.mu.Lock()
+			s.lookupGeneration++
+			s.state.Queue = []Track{*r.Item}
+			s.state.Index = 0
+			s.startModeLocked(0, 0, true)
+			s.mu.Unlock()
+		} else {
+			err = s.play(ctx, r.Query, r.Single, r.Step == "prepare")
+		}
 	case "album":
 		if strings.TrimSpace(r.Query) == "" {
 			return YTMResponse{Error: "нужно название альбома"}

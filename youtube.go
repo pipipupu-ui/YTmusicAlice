@@ -71,6 +71,7 @@ func newCatalog() *Catalog {
 }
 
 type Track struct {
+	Radio        bool   `json:"radio,omitempty"`
 	ID           string `json:"id"`
 	Title        string `json:"title"`
 	Artists      string `json:"artists"`
@@ -271,6 +272,9 @@ func parseTracks(root any) []Track {
 							title = text(get(z, "title"))
 						}
 						artists := text(get(z, "longBylineText"))
+						if artists == "" {
+							artists = text(get(z, "shortBylineText"))
+						}
 						duration := text(get(z, "lengthText"))
 						if a, ok := get(z, "flexColumns", 1, "musicResponsiveListItemFlexColumnRenderer", "text", "runs").([]any); ok {
 							var names []string
